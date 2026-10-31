@@ -24,7 +24,11 @@ namespace Prefabulous.Universal.Shared.Editor
                 .AfterPlugin<PrefabulousGenerateBlendshapesFTEPlugin>()
                 .AfterPlugin<PrefabulousConvertBlendshapeConventionsPlugin>();
             
-            seq.Run("Recalculate Normals", RecalculateNormals);
+            seq.Run("Recalculate Normals", RecalculateNormals)
+#if PREFABULOUS_UNIVERSAL_NDMF_PREVIEW_SUPPORTED
+                .PreviewingWith(new PrefabulousRecalculateNormalsPreview())
+#endif
+                ;
         }
 
         private void RecalculateNormals(BuildContext context)
@@ -35,41 +39,55 @@ namespace Prefabulous.Universal.Shared.Editor
             var smrs = context.AvatarRootTransform.GetComponentsInChildren<SkinnedMeshRenderer>(true);
             foreach (var smr in smrs)
             {
-                var mesh = smr.sharedMesh;
-                if (mesh == null) continue;
-                
-                var thatSmrBlendShapes = Enumerable.Range(0, mesh.blendShapeCount)
-                    .Select(i => mesh.GetBlendShapeName(i))
-                    .ToList();
-                var applicableBlendShapes = recalculates
-                    .Where(recalculate => !recalculate.limitToSpecificMeshes || recalculate.renderers.Contains(smr))
-                    .SelectMany(normals => normals.blendShapes)
-                    .Where(blendShape => thatSmrBlendShapes.Contains(blendShape))
-                    .Distinct()
-                    .ToList();
-                var eraseCustomSplitNormalsBlendShapes = recalculates
-                    .Where(recalculate => recalculate.eraseCustomSplitNormals)
-                    .Where(recalculate => !recalculate.limitToSpecificMeshes || recalculate.renderers.Contains(smr))
-                    .SelectMany(normals => normals.blendShapes)
-                    .Where(blendShape => thatSmrBlendShapes.Contains(blendShape))
-                    .Distinct()
-                    .ToList();
-                if (applicableBlendShapes.Count > 0)
-                {
-                    RecalculateNormalsOf(smr, thatSmrBlendShapes, applicableBlendShapes, eraseCustomSplitNormalsBlendShapes);
-                }
+                ApplyTo(smr, smr, recalculates, true);
             }
 
             PrefabulousUtil.DestroyAllAfterBake<PrefabulousRecalculateNormals>(context);
         }
 
-        private void RecalculateNormalsOf(SkinnedMeshRenderer smr, List<string> thatSmrBlendShapes, List<string> applicableBlendShapes, List<string> eraseCustomSplitNormalsBlendShapes)
+        /// <summary>
+        /// Recalculates normals on <paramref name="target"/>'s mesh, using the components that apply to <paramref name="original"/>.
+        /// During a build, both are the same renderer. During an NDMF preview, <paramref name="original"/> is the scene renderer
+        /// and <paramref name="target"/> is its proxy. Returns true if the target's mesh was replaced.
+        /// </summary>
+        internal static bool ApplyTo(SkinnedMeshRenderer original, SkinnedMeshRenderer target, PrefabulousRecalculateNormals[] recalculates, bool log)
+        {
+            var mesh = target.sharedMesh;
+            if (mesh == null) return false;
+
+            var thatSmrBlendShapes = Enumerable.Range(0, mesh.blendShapeCount)
+                .Select(i => mesh.GetBlendShapeName(i))
+                .ToList();
+            var applicableBlendShapes = recalculates
+                .Where(recalculate => !recalculate.limitToSpecificMeshes || recalculate.renderers.Contains(original))
+                .SelectMany(normals => normals.blendShapes)
+                .Where(blendShape => thatSmrBlendShapes.Contains(blendShape))
+                .Distinct()
+                .ToList();
+            var eraseCustomSplitNormalsBlendShapes = recalculates
+                .Where(recalculate => recalculate.eraseCustomSplitNormals)
+                .Where(recalculate => !recalculate.limitToSpecificMeshes || recalculate.renderers.Contains(original))
+                .SelectMany(normals => normals.blendShapes)
+                .Where(blendShape => thatSmrBlendShapes.Contains(blendShape))
+                .Distinct()
+                .ToList();
+            if (applicableBlendShapes.Count == 0) return false;
+
+            RecalculateNormalsOf(target, thatSmrBlendShapes, applicableBlendShapes, eraseCustomSplitNormalsBlendShapes, log);
+            return true;
+        }
+
+        private static void RecalculateNormalsOf(SkinnedMeshRenderer smr, List<string> thatSmrBlendShapes, List<string> applicableBlendShapes, List<string> eraseCustomSplitNormalsBlendShapes, bool log)
         {
             // TODO: If multiple SMRs share the same sharedMesh, it may not be necessary to do this op on all of them
             // However, it's rare for a single avatar to be referencing the same SMR mesh mutliple times.
             var originalMesh = smr.sharedMesh;
             
             var baker = Object.Instantiate(smr);
+            // BakeMesh does not produce a pose from a disabled renderer or an inactive object.
+            // This matters in NDMF previews, where the proxy renderer is disabled while it is being set up.
+            baker.gameObject.SetActive(true);
+            baker.enabled = true;
             for (var i = 0; i < thatSmrBlendShapes.Count; i++)
             {
                 baker.SetBlendShapeWeight(i, 0);
@@ -114,6 +132,7 @@ namespace Prefabulous.Universal.Shared.Editor
             // Export normals and tangents now to avoid Unity extern access
             var bake0MeshNormals = bake0mesh.normals;
             var bake0MeshTangents = bake0mesh.tangents;
+            Object.DestroyImmediate(bake0mesh);
 
             var nameToFrameDeltaBakes = new Dictionary<string, DeltaMeshBake[]>();
 
@@ -150,6 +169,7 @@ namespace Prefabulous.Universal.Shared.Editor
                     // Export normals and tangents now to avoid Unity extern access
                     var bakedShapeNormals = bakedShape.normals;
                     var bakedShapeTangents = bakedShape.tangents;
+                    Object.DestroyImmediate(bakedShape);
 
                     originalMesh.GetBlendShapeFrameVertices(shapeIndex, frameIndex, deltaVertices, _ignored, _ignored);
                     for (var i = 0; i < originalMesh.vertexCount; i++)
@@ -181,7 +201,7 @@ namespace Prefabulous.Universal.Shared.Editor
                                 zero++;
                             }
                         }
-                        Debug.Log($"({GetType().Name}) Erasing custom split normals on blendshape {applicableBlendShape} in SMR {smr.name} resulted in {nonZero} non-zero vertices and {zero} zero vertices");
+                        if (log) Debug.Log($"({nameof(PrefabulousRecalculateNormalsPlugin)}) Erasing custom split normals on blendshape {applicableBlendShape} in SMR {smr.name} resulted in {nonZero} non-zero vertices and {zero} zero vertices");
                     }
                     
                     nameToFrameDeltaBakes[applicableBlendShape][frameIndex].vertices = deltaVertices.ToArray();
@@ -197,7 +217,7 @@ namespace Prefabulous.Universal.Shared.Editor
             smr.sharedMesh = mesh;
         }
 
-        private void ReRecalculateNormalsInUVSeams(Mesh mesh, List<int[]> indicesWithSamePosNorm)
+        private static void ReRecalculateNormalsInUVSeams(Mesh mesh, List<int[]> indicesWithSamePosNorm)
         {
             // LEARN MORE: https://hai-vr.notion.site/Recalculate-Normals-Retrospective-e8b319e25c5a4b779c220a4d8286ded4
             var normals = mesh.normals;
@@ -220,7 +240,7 @@ namespace Prefabulous.Universal.Shared.Editor
             mesh.normals = normals;
         }
 
-        private List<int[]> StoreIndicesWithSamePositionAndNormal(Mesh bake0Mesh)
+        private static List<int[]> StoreIndicesWithSamePositionAndNormal(Mesh bake0Mesh)
         {
             // We do not want to include the tangent, because the tangent is determined by the UV seam.
             // (Correcting for UV seams is the main reason we're doing this)

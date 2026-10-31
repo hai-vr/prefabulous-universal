@@ -25,7 +25,11 @@ namespace Prefabulous.Universal.Shared.Editor
                 .AfterPlugin<PrefabulousDeletePolygonsPlugin>()
                 .BeforePlugin("com.anatawa12.avatar-optimizer");
 
-            seq.Run("Assign UV Tiles", AssignUVTIles);
+            seq.Run("Assign UV Tiles", AssignUVTIles)
+#if PREFABULOUS_UNIVERSAL_NDMF_PREVIEW_SUPPORTED
+                .PreviewingWith(new PrefabulousAssignUVTilePreview())
+#endif
+                ;
         }
 
         private void AssignUVTIles(BuildContext context)
@@ -46,32 +50,45 @@ namespace Prefabulous.Universal.Shared.Editor
             {
                 foreach (var renderer in assignUVTile.entireMeshes)
                 {
-                    // Caution: "renderer is Type" bypasses Unity object lifetime check
-                    if (renderer == null) continue;
-                    
-                    if (renderer is SkinnedMeshRenderer smr)
-                    {
-                        var originalMesh = smr.sharedMesh;
-                        if (originalMesh == null) continue;
-
-                        smr.sharedMesh = CopyAndAssignEntirely(originalMesh, assignUVTile);
-
-                    }
-                    else if (renderer is MeshRenderer mr)
-                    {
-                        var mf = mr.GetComponent<MeshFilter>();
-                        if (mf == null) continue;
-                        
-                        var originalMesh = mf.sharedMesh;
-                        if (originalMesh == null) continue;
-
-                        mf.sharedMesh = CopyAndAssignEntirely(originalMesh, assignUVTile);
-                    }
+                    ApplyEntireMesh(renderer, assignUVTile);
                 }
             }
         }
 
-        private Mesh CopyAndAssignEntirely(Mesh originalMesh, PrefabulousAssignUVTile assignUVTile)
+        /// <summary>
+        /// Assigns the UV tile to the entire mesh of <paramref name="target"/>. During a build, the target is the scene renderer.
+        /// During an NDMF preview, the target is the proxy of a renderer listed in the component's entireMeshes.
+        /// Returns true if the target's mesh was replaced.
+        /// </summary>
+        internal static bool ApplyEntireMesh(Renderer target, PrefabulousAssignUVTile assignUVTile)
+        {
+            // Caution: "renderer is Type" bypasses Unity object lifetime check
+            if (target == null) return false;
+
+            if (target is SkinnedMeshRenderer smr)
+            {
+                var originalMesh = smr.sharedMesh;
+                if (originalMesh == null) return false;
+
+                smr.sharedMesh = CopyAndAssignEntirely(originalMesh, assignUVTile);
+                return true;
+            }
+            if (target is MeshRenderer mr)
+            {
+                var mf = mr.GetComponent<MeshFilter>();
+                if (mf == null) return false;
+
+                var originalMesh = mf.sharedMesh;
+                if (originalMesh == null) return false;
+
+                mf.sharedMesh = CopyAndAssignEntirely(originalMesh, assignUVTile);
+                return true;
+            }
+
+            return false;
+        }
+
+        private static Mesh CopyAndAssignEntirely(Mesh originalMesh, PrefabulousAssignUVTile assignUVTile)
         {
             var mesh = Object.Instantiate(originalMesh);
             
@@ -110,41 +127,51 @@ namespace Prefabulous.Universal.Shared.Editor
             var smrs = context.AvatarRootTransform.GetComponentsInChildren<SkinnedMeshRenderer>(true);
             foreach (var smr in smrs)
             {
-                var mesh = smr.sharedMesh;
-                if (mesh == null) continue;
-
-                var thatSmrBlendShapes = Enumerable.Range(0, mesh.blendShapeCount)
-                    .Select(i => mesh.GetBlendShapeName(i))
-                    .ToList();
-                var applicableBlendShapes = assignUVTiles_onlyBlendshapeMode
-                    .Where(recalculate => !recalculate.limitToSpecificMeshes || recalculate.renderers.Contains(smr))
-                    .SelectMany(uvTile =>
-                    {
-                        return uvTile.blendShapes
-                            .Where(blendShape => thatSmrBlendShapes.Contains(blendShape))
-                            .Distinct()
-                            .Select(blendShape => new AssignUVTileIntermediate
-                            {
-                                blendShape = blendShape,
-                                channel = uvTile.uvChannel,
-                                u = uvTile.u,
-                                v = uvTile.v,
-                                existingData = uvTile.existingData
-                            });
-                    })
-                    .ToList();
-                var keepPartialBlendshapes = assignUVTiles_onlyBlendshapeMode
-                    .Where(recalculate => recalculate.keepPartialPolygons)
-                    .Where(recalculate => !recalculate.limitToSpecificMeshes || recalculate.renderers.Contains(smr))
-                    .SelectMany(normals => normals.blendShapes)
-                    .Where(blendShape => thatSmrBlendShapes.Contains(blendShape))
-                    .Distinct()
-                    .ToList();
-                if (applicableBlendShapes.Count > 0)
-                {
-                    AssignBlendshapeUVTileOf(smr, thatSmrBlendShapes, applicableBlendShapes, keepPartialBlendshapes);
-                }
+                ApplyBlendshapes(smr, smr, assignUVTiles_onlyBlendshapeMode);
             }
+        }
+
+        /// <summary>
+        /// Assigns UV tiles on <paramref name="target"/>'s mesh, using the BlendShapes-mode components that apply to <paramref name="original"/>.
+        /// During a build, both are the same renderer. During an NDMF preview, <paramref name="original"/> is the scene renderer
+        /// and <paramref name="target"/> is its proxy. Returns true if the target's mesh was replaced.
+        /// </summary>
+        internal static bool ApplyBlendshapes(SkinnedMeshRenderer original, SkinnedMeshRenderer target, PrefabulousAssignUVTile[] assignUVTiles_onlyBlendshapeMode)
+        {
+            var mesh = target.sharedMesh;
+            if (mesh == null) return false;
+
+            var thatSmrBlendShapes = Enumerable.Range(0, mesh.blendShapeCount)
+                .Select(i => mesh.GetBlendShapeName(i))
+                .ToList();
+            var applicableBlendShapes = assignUVTiles_onlyBlendshapeMode
+                .Where(recalculate => !recalculate.limitToSpecificMeshes || recalculate.renderers.Contains(original))
+                .SelectMany(uvTile =>
+                {
+                    return uvTile.blendShapes
+                        .Where(blendShape => thatSmrBlendShapes.Contains(blendShape))
+                        .Distinct()
+                        .Select(blendShape => new AssignUVTileIntermediate
+                        {
+                            blendShape = blendShape,
+                            channel = uvTile.uvChannel,
+                            u = uvTile.u,
+                            v = uvTile.v,
+                            existingData = uvTile.existingData
+                        });
+                })
+                .ToList();
+            var keepPartialBlendshapes = assignUVTiles_onlyBlendshapeMode
+                .Where(recalculate => recalculate.keepPartialPolygons)
+                .Where(recalculate => !recalculate.limitToSpecificMeshes || recalculate.renderers.Contains(original))
+                .SelectMany(normals => normals.blendShapes)
+                .Where(blendShape => thatSmrBlendShapes.Contains(blendShape))
+                .Distinct()
+                .ToList();
+            if (applicableBlendShapes.Count == 0) return false;
+
+            AssignBlendshapeUVTileOf(target, thatSmrBlendShapes, applicableBlendShapes, keepPartialBlendshapes);
+            return true;
         }
 
         internal struct AssignUVTileIntermediate
@@ -168,7 +195,7 @@ namespace Prefabulous.Universal.Shared.Editor
         //     public int v;
         // }
 
-        private void AssignBlendshapeUVTileOf(SkinnedMeshRenderer smr, List<string> thatSmrBlendShapes,
+        private static void AssignBlendshapeUVTileOf(SkinnedMeshRenderer smr, List<string> thatSmrBlendShapes,
             List<AssignUVTileIntermediate> applicableBlendShapes, List<string> keepPartialBlendshapes)
         {
             // TODO: If multiple SMRs share the same sharedMesh, it may not be necessary to do this op on all of them
@@ -219,7 +246,7 @@ namespace Prefabulous.Universal.Shared.Editor
             smr.sharedMesh = mesh;
         }
 
-        private PrefabulousAssignUVTile.ExistingData GetExistingData(AssignUVTileIntermediate[] intermediatesOfThisChannel)
+        private static PrefabulousAssignUVTile.ExistingData GetExistingData(AssignUVTileIntermediate[] intermediatesOfThisChannel)
         {
             var datas = intermediatesOfThisChannel
                 .Select(intermediate => intermediate.existingData)

@@ -48,7 +48,11 @@ namespace Prefabulous.Universal.Shared.Editor
                 seq.Run("Generate Twist Bones (in post-MA Transforming)", context =>
                 {
                     GenerateTwistBones(context, BuildPhase.Transforming);
-                });
+                })
+#if PREFABULOUS_UNIVERSAL_NDMF_SHADOW_BONES_SUPPORTED
+                .PreviewingWith(new PrefabulousGenerateTwistBonesPreview())
+#endif
+                ;
             }
             {
                 InPhase(BuildPhase.Optimizing)
@@ -60,7 +64,7 @@ namespace Prefabulous.Universal.Shared.Editor
             }
         }
         
-        private struct TwistBoneDefinition
+        internal struct TwistBoneDefinition
         {
             public Vector3 upperUpSuggestion;
             public Vector3 lowerUpSuggestion;
@@ -71,7 +75,7 @@ namespace Prefabulous.Universal.Shared.Editor
             public bool createConstraint;
         }
 
-        private static TwistBoneDefinition FromCustomComponent(PrefabulousGenerateTwistBones comp)
+        internal static TwistBoneDefinition FromCustomComponent(PrefabulousGenerateTwistBones comp)
         {
             return new TwistBoneDefinition
             {
@@ -85,24 +89,11 @@ namespace Prefabulous.Universal.Shared.Editor
             };
         }
 
-        private void GenerateTwistBones(BuildContext context, BuildPhase phase)
+        internal static List<TwistBoneDefinition> BuildDefinitions(PrefabulousGenerateTwistBones[] components, Animator animator)
         {
-            var components = context.AvatarRootTransform.GetComponentsInChildren<PrefabulousGenerateTwistBones>(true)
-                .Where(comp =>
-                {
-                    if (phase == BuildPhase.Generating) return !comp.generateInOptimizingPhase && comp.generateBeforeModularAvatarMergeArmature;
-                    if (phase == BuildPhase.Transforming) return !comp.generateInOptimizingPhase && !comp.generateBeforeModularAvatarMergeArmature;
-                    if (phase == BuildPhase.Optimizing) return comp.generateInOptimizingPhase;
-                    return false;
-                })
-                .ToArray();
-            if (components.Length == 0) return;
-            
             var leftElbowJointLowerArmNullable = components.FirstOrDefault(that => that.leftElbowJointLowerArm);
             var rightElbowJointLowerArmNullable = components.FirstOrDefault(that => that.rightElbowJointLowerArm);
 
-            var animator = context.AvatarRootTransform.GetComponent<Animator>();
-            
             var tbs = new List<TwistBoneDefinition>();
             if (leftElbowJointLowerArmNullable != null)
             {
@@ -139,12 +130,36 @@ namespace Prefabulous.Universal.Shared.Editor
                 }
             }
 
-            if (tbs.Count == 0) return;
+            return tbs;
+        }
 
-            var excludeBlendshapes = new HashSet<string>(components
+        internal static HashSet<string> GetExcludedBlendshapes(PrefabulousGenerateTwistBones[] components)
+        {
+            return new HashSet<string>(components
                 .SelectMany(bones => bones.excludeBraceletsAndWristwatchesBlendshapes)
                 .Where(s => !string.IsNullOrWhiteSpace(s))
                 .Distinct());
+        }
+
+        private void GenerateTwistBones(BuildContext context, BuildPhase phase)
+        {
+            var components = context.AvatarRootTransform.GetComponentsInChildren<PrefabulousGenerateTwistBones>(true)
+                .Where(comp =>
+                {
+                    if (phase == BuildPhase.Generating) return !comp.generateInOptimizingPhase && comp.generateBeforeModularAvatarMergeArmature;
+                    if (phase == BuildPhase.Transforming) return !comp.generateInOptimizingPhase && !comp.generateBeforeModularAvatarMergeArmature;
+                    if (phase == BuildPhase.Optimizing) return comp.generateInOptimizingPhase;
+                    return false;
+                })
+                .ToArray();
+            if (components.Length == 0) return;
+            
+            var animator = context.AvatarRootTransform.GetComponent<Animator>();
+            var tbs = BuildDefinitions(components, animator);
+
+            if (tbs.Count == 0) return;
+
+            var excludeBlendshapes = GetExcludedBlendshapes(components);
 
             var smrs = context.AvatarRootTransform.GetComponentsInChildren<SkinnedMeshRenderer>(true);
             foreach (var tb in tbs)
@@ -221,7 +236,7 @@ namespace Prefabulous.Universal.Shared.Editor
             }
         }
 
-        private static bool ProcessMeshData(TwistBoneDefinition tb, Mesh mesh, SkinnedMeshRenderer[] skinnedMeshesOfThatMesh, HashSet<string> excludeBlendshapes)
+        internal static bool ProcessMeshData(TwistBoneDefinition tb, Mesh mesh, SkinnedMeshRenderer[] skinnedMeshesOfThatMesh, HashSet<string> excludeBlendshapes)
         {
             var firstSmr = skinnedMeshesOfThatMesh[0];
             var futureTwistBoneIndex = firstSmr.bones.Length;

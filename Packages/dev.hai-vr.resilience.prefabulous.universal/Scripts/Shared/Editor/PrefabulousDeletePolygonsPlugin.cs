@@ -24,7 +24,11 @@ namespace Prefabulous.Universal.Shared.Editor
 
             seq
                 .BeforePlugin("com.anatawa12.avatar-optimizer")
-                .Run("Delete Polygons", DeletePolygons);
+                .Run("Delete Polygons", DeletePolygons)
+#if PREFABULOUS_UNIVERSAL_NDMF_PREVIEW_SUPPORTED
+                .PreviewingWith(new PrefabulousDeletePolygonsPreview())
+#endif
+                ;
         }
 
         private void DeletePolygons(BuildContext context)
@@ -35,36 +39,46 @@ namespace Prefabulous.Universal.Shared.Editor
             var smrs = context.AvatarRootTransform.GetComponentsInChildren<SkinnedMeshRenderer>(true);
             foreach (var smr in smrs)
             {
-                var mesh = smr.sharedMesh;
-                if (mesh == null) continue;
-                
-                var thatSmrBlendShapes = Enumerable.Range(0, mesh.blendShapeCount)
-                    .Select(i => mesh.GetBlendShapeName(i))
-                    .ToList();
-                var applicableBlendShapes = deletePolygons
-                    .Where(recalculate => !recalculate.limitToSpecificMeshes || recalculate.renderers.Contains(smr))
-                    .SelectMany(recalculate => recalculate.blendShapes)
-                    .Where(blendShape => thatSmrBlendShapes.Contains(blendShape))
-                    .Distinct()
-                    .ToList();
-                var keepPartialBlendshapes = deletePolygons
-                    .Where(recalculate => recalculate.keepPartialPolygons)
-                    .Where(recalculate => !recalculate.limitToSpecificMeshes || recalculate.renderers.Contains(smr))
-                    .SelectMany(recalculate => recalculate.blendShapes)
-                    .Where(blendShape => thatSmrBlendShapes.Contains(blendShape))
-                    .Distinct()
-                    .ToList();
-                if (applicableBlendShapes.Count > 0)
-                {
-                    DeletePolygonsOf(smr, thatSmrBlendShapes, applicableBlendShapes, keepPartialBlendshapes);
-                }
+                ApplyTo(smr, smr, deletePolygons, true);
             }
             
             PrefabulousUtil.DestroyAllAfterBake<PrefabulousDeletePolygons>(context);
         }
 
-        private void DeletePolygonsOf(SkinnedMeshRenderer smr, List<string> thatSmrBlendShapes,
-            List<string> applicableBlendShapes, List<string> keepPartialBlendshapes)
+        /// <summary>
+        /// Deletes polygons on <paramref name="target"/>'s mesh, using the components that apply to <paramref name="original"/>.
+        /// During a build, both are the same renderer. During an NDMF preview, <paramref name="original"/> is the scene renderer
+        /// and <paramref name="target"/> is its proxy. Returns true if the target's mesh was replaced.
+        /// </summary>
+        internal static bool ApplyTo(SkinnedMeshRenderer original, SkinnedMeshRenderer target, PrefabulousDeletePolygons[] deletePolygons, bool log)
+        {
+            var mesh = target.sharedMesh;
+            if (mesh == null) return false;
+
+            var thatSmrBlendShapes = Enumerable.Range(0, mesh.blendShapeCount)
+                .Select(i => mesh.GetBlendShapeName(i))
+                .ToList();
+            var applicableBlendShapes = deletePolygons
+                .Where(recalculate => !recalculate.limitToSpecificMeshes || recalculate.renderers.Contains(original))
+                .SelectMany(recalculate => recalculate.blendShapes)
+                .Where(blendShape => thatSmrBlendShapes.Contains(blendShape))
+                .Distinct()
+                .ToList();
+            var keepPartialBlendshapes = deletePolygons
+                .Where(recalculate => recalculate.keepPartialPolygons)
+                .Where(recalculate => !recalculate.limitToSpecificMeshes || recalculate.renderers.Contains(original))
+                .SelectMany(recalculate => recalculate.blendShapes)
+                .Where(blendShape => thatSmrBlendShapes.Contains(blendShape))
+                .Distinct()
+                .ToList();
+            if (applicableBlendShapes.Count == 0) return false;
+
+            DeletePolygonsOf(target, thatSmrBlendShapes, applicableBlendShapes, keepPartialBlendshapes, log);
+            return true;
+        }
+
+        private static void DeletePolygonsOf(SkinnedMeshRenderer smr, List<string> thatSmrBlendShapes,
+            List<string> applicableBlendShapes, List<string> keepPartialBlendshapes, bool log)
         {
             // TODO: If multiple SMRs share the same sharedMesh, it may not be necessary to do this op on all of them
             // However, it's rare for a single avatar to be referencing the same SMR mesh mutliple times.
@@ -81,10 +95,10 @@ namespace Prefabulous.Universal.Shared.Editor
                 oldIndexToNewIndex[remap[newVertexIndex]] = newVertexIndex;
             }
 
-            smr.sharedMesh = InstantiateNewMeshAndDeleteVerticesFromMesh(originalMesh, verticesToDelete, partialVertices, oldIndexToNewIndex, smr.name);
+            smr.sharedMesh = InstantiateNewMeshAndDeleteVerticesFromMesh(originalMesh, verticesToDelete, partialVertices, oldIndexToNewIndex, smr.name, log);
         }
 
-        private Mesh InstantiateNewMeshAndDeleteVerticesFromMesh(Mesh originalMesh, bool[] verticesToDelete, bool[] partialVertices, Dictionary<int, int> oldIndexToNewIndex, string smrName)
+        private static Mesh InstantiateNewMeshAndDeleteVerticesFromMesh(Mesh originalMesh, bool[] verticesToDelete, bool[] partialVertices, Dictionary<int, int> oldIndexToNewIndex, string smrName, bool log)
         {
             var mesh = new Mesh();
             
@@ -97,7 +111,7 @@ namespace Prefabulous.Universal.Shared.Editor
             mesh.bounds = originalMesh.bounds;
 
             var newVertexCount = verticesToDelete.Count(b => !b);
-            Debug.Log($"({GetType().Name}) Deleting {originalMesh.vertexCount - newVertexCount} vertices (out of {originalMesh.vertexCount}) from {smrName}");
+            if (log) Debug.Log($"({nameof(PrefabulousDeletePolygonsPlugin)}) Deleting {originalMesh.vertexCount - newVertexCount} vertices (out of {originalMesh.vertexCount}) from {smrName}");
 
             Fromd4rk.SetMeshIndexFormat(mesh, newVertexCount);
             mesh.SetVertices(NewArrayDeleteVerts(originalMesh.vertices, verticesToDelete));
@@ -145,7 +159,7 @@ namespace Prefabulous.Universal.Shared.Editor
             }
 
             var originalTriangleCount = originalMesh.triangles.Length;
-            Debug.Log($"({GetType().Name}) Deleting {(originalTriangleCount - mesh.triangles.Length) / 3} triangles (out of {originalTriangleCount / 3}) from {smrName}");
+            if (log) Debug.Log($"({nameof(PrefabulousDeletePolygonsPlugin)}) Deleting {(originalTriangleCount - mesh.triangles.Length) / 3} triangles (out of {originalTriangleCount / 3}) from {smrName}");
 
             for (var shapeIndex = 0; shapeIndex < originalMesh.blendShapeCount; shapeIndex++)
             {
@@ -173,7 +187,7 @@ namespace Prefabulous.Universal.Shared.Editor
                 .ToArray();
         }
 
-        private int[] NewTrianglesDeleteVerts(int[] triangles, bool[] verticesToDelete, bool[] partialVertices,
+        private static int[] NewTrianglesDeleteVerts(int[] triangles, bool[] verticesToDelete, bool[] partialVertices,
             Dictionary<int, int> oldIndexToNewIndex)
         {
             var originalTriangleTriads = triangles;
