@@ -146,6 +146,21 @@ namespace Prefabulous.Universal.Shared.Editor
             }
         }
 
+        internal enum BlendshapeSortMode
+        {
+            ByWeightThenName = 0,
+            InMeshOrder = 1
+        }
+
+        private const string BlendshapeSortModePref = "dev.hai-vr.prefabulous.universal.BlendshapeSortMode";
+
+        /// <summary>Remembered across editor sessions. Defaults to sorting by weight, then name.</summary>
+        internal static BlendshapeSortMode SortMode
+        {
+            get => (BlendshapeSortMode)EditorPrefs.GetInt(BlendshapeSortModePref, (int)BlendshapeSortMode.ByWeightThenName);
+            set => EditorPrefs.SetInt(BlendshapeSortModePref, (int)value);
+        }
+
         public static void ShowAddBlendshapes(SerializedObject serializedObject, string[] blendShapes,
             Dictionary<string, float> blendshapeToMaxval, string propertyName, bool showHidersAsRed,
             GUIStyle redStyleOptional, ref bool doNotHideBodyMesh)
@@ -159,10 +174,25 @@ namespace Prefabulous.Universal.Shared.Editor
 
                 doNotHideBodyMesh = EditorGUILayout.Toggle(new GUIContent(localize.Text(Phrases.util.show_face_blendshapes)), doNotHideBodyMesh);
 
-                var weightedBlendshapes = blendshapeToMaxval
-                    .OrderByDescending(pair => pair.Value)
-                    .ThenBy(pair => pair.Key)
-                    .ToArray();
+                // Options are in the order of the BlendshapeSortMode values.
+                var sortOptions = new[]
+                {
+                    new GUIContent(localize.Text(Phrases.util.sort_blendshapes_by_weight)),
+                    new GUIContent(localize.Text(Phrases.util.sort_blendshapes_in_mesh_order))
+                };
+                var currentSortMode = SortMode;
+                var newSortMode = (BlendshapeSortMode)EditorGUILayout.Popup(new GUIContent(localize.Text(Phrases.util.sort_blendshapes)), (int)currentSortMode, sortOptions);
+                if (newSortMode != currentSortMode) SortMode = newSortMode;
+
+                // By default: highest weight first, then by name.
+                // Optional: the order in which the blendshapes normally appear (mesh order, SMRs in order of discovery).
+                // The dictionary is only ever appended to, so enumeration follows insertion order.
+                var weightedBlendshapes = newSortMode == BlendshapeSortMode.InMeshOrder
+                    ? blendshapeToMaxval.ToArray()
+                    : blendshapeToMaxval
+                        .OrderByDescending(pair => pair.Value)
+                        .ThenBy(pair => pair.Key)
+                        .ToArray();
 
                 foreach (var blendshapeToWeight in weightedBlendshapes)
                 {

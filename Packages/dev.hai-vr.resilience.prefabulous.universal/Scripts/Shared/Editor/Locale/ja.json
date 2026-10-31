@@ -9,7 +9,10 @@
         "phrases": {
             "util": {
                 "add_blendshapes": "BlendShapesを追加",
-                "show_face_blendshapes": "顔のBlendShapesを表示"
+                "show_face_blendshapes": "顔のBlendShapesを表示",
+                "sort_blendshapes": "BlendShapesの並び順",
+                "sort_blendshapes_by_weight": "ウェイト順、次に名前順",
+                "sort_blendshapes_in_mesh_order": "通常の表示順"
             },
             "recalculate_normals": {
                 "blendshapes": "BlendShapes",

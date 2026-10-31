@@ -6,6 +6,9 @@
         {
             public const string add_blendshapes = nameof(util) + "." + nameof(add_blendshapes);
             public const string show_face_blendshapes = nameof(util) + "." + nameof(show_face_blendshapes);
+            public const string sort_blendshapes = nameof(util) + "." + nameof(sort_blendshapes);
+            public const string sort_blendshapes_by_weight = nameof(util) + "." + nameof(sort_blendshapes_by_weight);
+            public const string sort_blendshapes_in_mesh_order = nameof(util) + "." + nameof(sort_blendshapes_in_mesh_order);
         }
         
         internal class recalculate_normals

@@ -10,7 +10,10 @@
         "phrases": {
             "util": {
                 "add_blendshapes": "Add BlendShapes",
-                "show_face_blendshapes": "Show face BlendShapes"
+                "show_face_blendshapes": "Show face BlendShapes",
+                "sort_blendshapes": "Sort BlendShapes",
+                "sort_blendshapes_by_weight": "By weight, then by name",
+                "sort_blendshapes_in_mesh_order": "In the order they normally appear"
             },
             "recalculate_normals": {
                 "blendshapes": "BlendShapes",
