@@ -354,6 +354,9 @@ namespace Prefabulous.Universal.Shared.Editor
             var newBoneCountPerVertex = RecreateBoneCountPerVertexArray(boneCountPerVertex, vertexIndicesToModify);
             
             copy.bindposes = copy.bindposes.Concat(new[] { lowerBindpose }).ToArray();
+            // Clear the existing weights first: Unity logs an error when it has to convert them to the
+            // format used for more than 4 bones per vertex.
+            copy.boneWeights = null;
             copy.SetBoneWeights(newBoneCountPerVertex, newAllBoneWeightsNativeArray);
 
             foreach (var smr in skinnedMeshesOfThatMesh)
